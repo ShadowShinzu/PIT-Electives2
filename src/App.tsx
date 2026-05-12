@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { supabase, isSupabaseConfigured } from "./supabaseClient";
 
 interface CoffeeShop {
   id: number;
@@ -12,6 +13,10 @@ interface CoffeeShop {
 interface Message {
   sender: "user" | "ai";
   text: string;
+}
+
+interface BrewscapeAiResponse {
+  answer?: string;
 }
 
 function App() {
@@ -49,7 +54,10 @@ function App() {
   const [isLoggedIn, setIsLoggedIn] =
     useState(false);
 
-  const [username, setUsername] =
+  const [authMode, setAuthMode] =
+    useState<"login" | "register">("login");
+
+  const [email, setEmail] =
     useState("");
 
   const [password, setPassword] =
@@ -64,6 +72,9 @@ function App() {
   const [recommendation, setRecommendation] =
     useState<CoffeeShop | null>(null);
 
+  const [aiInsight, setAiInsight] =
+    useState("");
+
   const [favorites, setFavorites] =
     useState<CoffeeShop[]>([]);
 
@@ -75,22 +86,151 @@ function App() {
   >([
     {
       sender: "ai",
-      text: "Hi 👋 I'm BrewScape AI. Tell me your coffee shop preferences and I'll recommend the perfect café for you.",
+      text: "Hi 👋 I'm BrewScape AI. Tell me your preferences & budget and I'll recommend the perfect café for you.",
     },
   ]);
 
-/* LOGIN FUNCTION */
-const handleLogin = () => {
-  if (!username || !password) {
-    alert("Please fill in all fields.");
-    return;
-  }
+  const [session, setSession] = useState<any>(null);
 
-  setIsLoggedIn(true);
-};
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setIsLoggedIn(Boolean(session));
+      if (session) {
+        loadFavorites(session);
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+      setIsLoggedIn(Boolean(session));
+      if (session) {
+        loadFavorites(session);
+      } else {
+        setFavorites([]);
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const loadFavorites = async (activeSession: any) => {
+    if (!isSupabaseConfigured || !activeSession) return;
+
+    const { data, error } = await supabase
+      .from("favorites")
+      .select("shop_id")
+      .eq("user_id", activeSession.user.id);
+
+    if (error) {
+      console.warn("Failed to load favorites:", error.message);
+      return;
+    }
+
+    if (data) {
+      const favoriteShops = data
+        .map((item: any) => 
+          coffeeShops.find((shop) => shop.id === item.shop_id)
+        )
+        .filter(Boolean);
+      setFavorites(favoriteShops);
+    }
+  };
+
+  const logConversation = async (
+    userMessage: string,
+    assistantMessage: string
+  ) => {
+    if (!isSupabaseConfigured || !session) return;
+
+    const { error } = await supabase.from("conversations").insert([
+      {
+        user_id: session.user.id,
+        role: "user",
+        message: userMessage,
+      },
+      {
+        user_id: session.user.id,
+        role: "assistant",
+        message: assistantMessage,
+      },
+    ]);
+
+    if (error) {
+      console.warn("Failed to log conversation:", error.message);
+    }
+  };
+
+  /* LOGIN FUNCTION */
+  const handleLogin = async () => {
+    if (!email || !password) {
+      alert("Please fill in all fields.");
+      return;
+    }
+
+    if (!isSupabaseConfigured) {
+      alert(
+        "Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file."
+      );
+      return;
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (error) {
+      alert(error.message);
+      return;
+    }
+
+    if (data.session) {
+      setIsLoggedIn(true);
+      setSession(data.session);
+      await loadFavorites(data.session);
+    } else {
+      alert("Login successful.");
+    }
+  };
+
+  const handleRegister = async () => {
+    if (!email || !password) {
+      alert("Please fill in all fields.");
+      return;
+    }
+
+    if (!isSupabaseConfigured) {
+      alert(
+        "Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file."
+      );
+      return;
+    }
+
+    const { error } = await supabase.auth.signUp({
+      email,
+      password,
+    });
+
+    if (error) {
+      alert(error.message);
+      return;
+    }
+
+    alert(
+      "Registration successful. Check your email to confirm your account, then log in."
+    );
+    setAuthMode("login");
+  };
 
   /* AI RECOMMENDATION */
-  const handleRecommend = () => {
+  const handleRecommend = async () => {
     const userMessage = `I want a ${
       ambiance || "nice"
     } coffee shop for ${
@@ -99,13 +239,15 @@ const handleLogin = () => {
       budget || "any budget"
     }.`;
 
-    setMessages((prev) => [
-      ...prev,
+    setAiInsight("");
+    const nextMessages: Message[] = [
+      ...messages,
       {
         sender: "user",
         text: userMessage,
       },
-    ]);
+    ];
+    setMessages(nextMessages);
 
     const result = coffeeShops.find(
       (shop) =>
@@ -116,28 +258,72 @@ const handleLogin = () => {
     if (result) {
       setRecommendation(result);
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: "ai",
-          text: `I recommend ${result.name} ☕`,
-        },
-      ]);
+      if (isSupabaseConfigured) {
+        const prompt = `You are BrewScape AI. The user asked: "${userMessage}". The recommended coffee shop is ${result.name} with ${result.ambiance} ambiance, ${result.budget} budget, and ${result.wifi ? "WiFi available" : "no WiFi"}. In 1-2 sentences, explain what ${result.name} offers and why it is a good fit for this request.`;
+
+        const { data, error } = await supabase.functions.invoke(
+          "brewscape-ai",
+          {
+            body: {
+              type: "chat",
+              text: prompt,
+              userId: session?.user?.id,
+            },
+          }
+        );
+
+        const chatReply = `I found a great match for you: ${result.name}.`;
+        setMessages((prev) => [
+          ...prev,
+          {
+            sender: "ai",
+            text: chatReply,
+          },
+        ]);
+
+        if (error) {
+          console.warn("AI function error:", error);
+          const fallbackInsight = `${result.name} is perfect for your needs with its ${result.ambiance.toLowerCase()} vibe and ${result.wifi ? "WiFi" : "cozy atmosphere"}.`;
+          setAiInsight(fallbackInsight);
+          await logConversation(userMessage, chatReply);
+        } else {
+          const aiData = data as BrewscapeAiResponse;
+          const answer =
+            aiData?.answer ||
+            `${result.name} offers a welcoming ${result.ambiance.toLowerCase()} space and fits your budget.`;
+          setAiInsight(answer);
+          await logConversation(userMessage, answer);
+        }
+      } else {
+        const chatReply = `I found a great match for you: ${result.name}.`;
+        const fallbackInsight = `${result.name} offers a welcoming ${result.ambiance.toLowerCase()} space and fits your budget.`;
+        setAiInsight(fallbackInsight);
+        setMessages((prev) => [
+          ...prev,
+          {
+            sender: "ai",
+            text: chatReply,
+          },
+        ]);
+        await logConversation(userMessage, fallbackInsight);
+      }
     } else {
       setRecommendation(null);
-
+      const fallbackText =
+        "Sorry 😔 I couldn't find a coffee shop matching your preferences.";
+      setAiInsight("");
       setMessages((prev) => [
         ...prev,
         {
           sender: "ai",
-          text: "Sorry 😔 I couldn't find a coffee shop matching your preferences.",
+          text: fallbackText,
         },
       ]);
     }
   };
 
   /* FAVORITES */
-  const handleAddFavorite = () => {
+  const handleAddFavorite = async () => {
     if (!recommendation) return;
 
     const alreadyFavorite = favorites.some(
@@ -145,28 +331,82 @@ const handleLogin = () => {
     );
 
     if (alreadyFavorite) {
+      // Remove from favorites
+      if (isSupabaseConfigured && session) {
+        const { error } = await supabase
+          .from("favorites")
+          .delete()
+          .eq("user_id", session.user.id)
+          .eq("shop_id", recommendation.id);
+
+        if (error) {
+          alert(error.message);
+          return;
+        }
+
+        await loadFavorites(session);
+      } else {
+        setFavorites((prev) =>
+          prev.filter((shop) => shop.id !== recommendation.id)
+        );
+      }
+
       setMessages((prev) => [
         ...prev,
         {
           sender: "ai",
-          text: `${recommendation.name} is already in your favorites ❤️`,
+          text: `${recommendation.name} has been removed from your favorites 💔`,
         },
       ]);
-      return;
+    } else {
+      // Add to favorites
+      if (isSupabaseConfigured && session) {
+        const { error } = await supabase.from("favorites").insert({
+          user_id: session.user.id,
+          shop_id: recommendation.id,
+        });
+
+        if (error) {
+          alert(error.message);
+          return;
+        }
+
+        await loadFavorites(session);
+      } else {
+        setFavorites((prev) => [
+          ...prev,
+          recommendation,
+        ]);
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          sender: "ai",
+          text: `${recommendation.name} has been added to your favorites ❤️`,
+        },
+      ]);
     }
+  };
 
-    setFavorites((prev) => [
-      ...prev,
-      recommendation,
-    ]);
-
-    setMessages((prev) => [
-      ...prev,
+  const handleLogout = async () => {
+    if (isSupabaseConfigured) {
+      await supabase.auth.signOut();
+    }
+    setIsLoggedIn(false);
+    setSession(null);
+    setFavorites([]);
+    setRecommendation(null);
+    setAiInsight("");
+    setMessages([
       {
         sender: "ai",
-        text: `${recommendation.name} has been added to your favorites ❤️`,
+        text: "Hi 👋 I'm BrewScape AI. Tell me your coffee shop preferences and I'll recommend the perfect café for you.",
       },
     ]);
+    setBudget("");
+    setPurpose("");
+    setAmbiance("");
   };
 
   /* LOGIN PAGE */
@@ -196,26 +436,26 @@ if (!isLoggedIn) {
             </h1>
 
             <p className="text-[#8d5524] mt-3">
-              Login to continue to your AI coffee assistant
+              {authMode === "login"
+                ? "Login to continue to your AI coffee assistant"
+                : "Register a new BrewScape account"
+              }
             </p>
           </div>
 
           {/* FORM */}
           <div className="mt-8 space-y-5">
 
-            {/* USERNAME */}
             <div>
               <label className="block text-[#5d4037] font-semibold mb-2">
-                Username
+                Email
               </label>
 
               <input
-                type="text"
-                placeholder="Enter Username"
-                value={username}
-                onChange={(e) =>
-                  setUsername(e.target.value)
-                }
+                type="email"
+                placeholder="Enter Email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 className="w-full p-4 rounded-2xl border-2 border-[#d7a86e] focus:outline-none focus:ring-4 focus:ring-[#ffcc80] bg-white"
               />
             </div>
@@ -237,13 +477,23 @@ if (!isLoggedIn) {
               />
             </div>
 
-            {/* LOGIN BUTTON */}
-            <button
-              onClick={handleLogin}
-              className="w-full bg-gradient-to-r from-[#6f4e37] to-[#c68642] text-white py-4 rounded-2xl text-xl font-bold hover:scale-[1.02] transition duration-300 shadow-xl"
-            >
-              Login to BrewScape ☕
-            </button>
+            <div className="flex flex-col gap-4">
+              <button
+                onClick={authMode === "login" ? handleLogin : handleRegister}
+                className="w-full bg-gradient-to-r from-[#6f4e37] to-[#c68642] text-white py-4 rounded-2xl text-xl font-bold hover:scale-[1.02] transition duration-300 shadow-xl"
+              >
+                {authMode === "login" ? "Login to BrewScape ☕" : "Register to BrewScape ☕"}
+              </button>
+
+              <button
+                onClick={() =>
+                  setAuthMode(authMode === "login" ? "register" : "login")
+                }
+                className="w-full rounded-2xl border border-[#d7a86e] bg-white py-4 text-lg font-semibold text-[#5d4037] hover:bg-[#f5f5f5] transition duration-300"
+              >
+                {authMode === "login" ? "New to BrewScape? Register" : "Already have an account? Login"}
+              </button>
+            </div>
 
             {/* DEMO TEXT */}
             <p className="text-center text-sm text-[#8d5524] mt-3">
@@ -272,7 +522,7 @@ if (!isLoggedIn) {
             </h1>
 
             <p className="text-[#ffe0b2] text-sm mt-1">
-              Welcome, {username}
+              Welcome, {session?.user?.email || "friend"}
             </p>
           </div>
 
@@ -290,9 +540,7 @@ if (!isLoggedIn) {
 
             {/* LOGOUT */}
             <button
-              onClick={() =>
-                setIsLoggedIn(false)
-              }
+              onClick={handleLogout}
               className="bg-red-500 hover:bg-red-600 transition px-5 py-2 rounded-2xl text-white font-semibold"
             >
               Logout
@@ -454,11 +702,28 @@ if (!isLoggedIn) {
                     </div>
                   </div>
 
+                  {aiInsight && (
+                    <div className="bg-[#fdf2e9] rounded-3xl p-6 border border-[#f0c38e] mt-6">
+                      <p className="text-[#5d4037] font-semibold text-sm uppercase tracking-[0.2em] mb-2">
+                        BrewScape AI Insight
+                      </p>
+                      <p className="text-[#6d4c41] text-base">
+                        {aiInsight}
+                      </p>
+                    </div>
+                  )}
+
                   <button
                     onClick={handleAddFavorite}
-                    className="w-full mt-8 bg-gradient-to-r from-[#8d5524] to-[#c68642] hover:scale-[1.02] transition duration-300 text-white py-4 rounded-2xl text-lg font-bold shadow-lg"
+                    className={`w-full mt-8 hover:scale-[1.02] transition duration-300 text-white py-4 rounded-2xl text-lg font-bold shadow-lg ${
+                      favorites.some((shop) => shop.id === recommendation.id)
+                        ? "bg-gradient-to-r from-red-600 to-red-500"
+                        : "bg-gradient-to-r from-[#8d5524] to-[#c68642]"
+                    }`}
                   >
-                    Add to Favorites ❤️ ☕
+                    {favorites.some((shop) => shop.id === recommendation.id)
+                      ? "Remove from Favorites 💔 ☕"
+                      : "Add to Favorites ❤️ ☕"}
                   </button>
                 </div>
               )}

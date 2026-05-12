@@ -43,6 +43,47 @@ export default defineConfig([
 ])
 ```
 
+## Backend Setup for BrewScape AI
+
+This project uses Supabase for authentication, database storage, favorites, reviews, and AI conversation history.
+
+### Required environment variables
+
+Create a `.env` file from `.env.example` and set:
+
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
+
+### Database schema
+
+Use the SQL file in `supabase/schema.sql` to create the tables for:
+
+- `profiles`
+- `coffee_shops`
+- `favorites`
+- `reviews`
+- `conversations`
+
+This file also includes sample coffee shop listings.
+
+### AI backend
+
+An Edge Function is included at `supabase/functions/brewscape-ai/index.ts`. It uses OpenAI to power:
+
+- chat responses
+- review sentiment analysis
+
+To deploy this function, set the following secret in Supabase:
+
+- `OPENAI_API_KEY`
+
+### Notes
+
+- Email/password authentication uses Supabase Auth.
+- Google login is supported via Supabase OAuth.
+- The app stores favorites, reviews, and conversation history in Supabase.
+- If Supabase is not configured, the app falls back to local sample data for recommendations.
+
 You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
 
 ```js
