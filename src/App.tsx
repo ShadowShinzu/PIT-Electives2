@@ -63,6 +63,11 @@ function App() {
   const [password, setPassword] =
     useState("");
 
+  const [username, setUsername] =
+    useState("");
+
+  const [authMessage, setAuthMessage] = useState<{ text: string; type: "error" | "success" } | null>(null);
+
   /* AI STATES */
   const [budget, setBudget] = useState("");
   const [purpose, setPurpose] = useState("");
@@ -79,6 +84,9 @@ function App() {
     useState<CoffeeShop[]>([]);
 
   const [showFavorites, setShowFavorites] =
+    useState(false);
+
+  const [showSidebar, setShowSidebar] =
     useState(false);
 
   const [messages, setMessages] = useState<
@@ -169,25 +177,40 @@ function App() {
 
   /* LOGIN FUNCTION */
   const handleLogin = async () => {
-    if (!email || !password) {
-      alert("Please fill in all fields.");
+    setAuthMessage(null);
+
+    if (!username || !password) {
+      setAuthMessage({ text: "Please fill in all fields.", type: "error" });
       return;
     }
 
     if (!isSupabaseConfigured) {
-      alert(
-        "Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file."
-      );
+      setAuthMessage({ text: "Supabase is not configured. Check your .env file.", type: "error" });
+      return;
+    }
+
+    // Look up the email associated with this username from the profiles table
+    const { data: profileData, error: profileError } = await supabase
+      .from("profiles")
+      .select("email")
+      .eq("username", username.trim())
+      .single();
+
+    if (profileError || !profileData?.email) {
+      setAuthMessage({ text: "Username not found. Please check your username and try again.", type: "error" });
+      console.error("Profile lookup error:", profileError);
+      setPassword("");
       return;
     }
 
     const { data, error } = await supabase.auth.signInWithPassword({
-      email,
+      email: profileData.email,
       password,
     });
 
     if (error) {
-      alert(error.message);
+      setAuthMessage({ text: error.message, type: "error" });
+      setPassword("");
       return;
     }
 
@@ -195,37 +218,47 @@ function App() {
       setIsLoggedIn(true);
       setSession(data.session);
       await loadFavorites(data.session);
-    } else {
-      alert("Login successful.");
+      setAuthMessage(null);
+      setUsername("");
+      setPassword("");
     }
   };
 
   const handleRegister = async () => {
-    if (!email || !password) {
-      alert("Please fill in all fields.");
+    setAuthMessage(null);
+
+    if (!username || !email || !password) {
+      setAuthMessage({ text: "Please fill in all fields.", type: "error" });
       return;
     }
 
     if (!isSupabaseConfigured) {
-      alert(
-        "Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file."
-      );
+      setAuthMessage({ text: "Supabase is not configured. Check your .env file.", type: "error" });
       return;
     }
 
     const { error } = await supabase.auth.signUp({
       email,
       password,
+      options: {
+        data: {
+          username: username,
+          display_name: username,
+        },
+        emailRedirectTo: undefined,
+      },
     });
 
     if (error) {
-      alert(error.message);
+      setAuthMessage({ text: error.message, type: "error" });
       return;
     }
 
-    alert(
-      "Registration successful. Check your email to confirm your account, then log in."
-    );
+    setAuthMessage({ text: "Registration successful! Check your email to confirm your account, then log in.", type: "success" });
+    // Clear form fields
+    setUsername("");
+    setEmail("");
+    setPassword("");
     setAuthMode("login");
   };
 
@@ -446,19 +479,37 @@ if (!isLoggedIn) {
           {/* FORM */}
           <div className="mt-8 space-y-5">
 
+            {/* Username — always shown */}
             <div>
               <label className="block text-[#5d4037] font-semibold mb-2">
-                Email
+                Username
               </label>
 
               <input
-                type="email"
-                placeholder="Enter Email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                type="text"
+                placeholder="Enter Username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
                 className="w-full p-4 rounded-2xl border-2 border-[#d7a86e] focus:outline-none focus:ring-4 focus:ring-[#ffcc80] bg-white"
               />
             </div>
+
+            {/* Email — only shown on register */}
+            {authMode === "register" && (
+              <div>
+                <label className="block text-[#5d4037] font-semibold mb-2">
+                  Email
+                </label>
+
+                <input
+                  type="email"
+                  placeholder="Enter Email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full p-4 rounded-2xl border-2 border-[#d7a86e] focus:outline-none focus:ring-4 focus:ring-[#ffcc80] bg-white"
+                />
+              </div>
+            )}
 
             {/* PASSWORD */}
             <div>
@@ -477,6 +528,19 @@ if (!isLoggedIn) {
               />
             </div>
 
+            {/* AUTH MESSAGE BANNER */}
+            {authMessage && (
+              <div
+                className={`w-full px-4 py-3 rounded-2xl text-sm font-semibold text-center animate-[fadeSlideIn_0.3s_ease-out] ${
+                  authMessage.type === "error"
+                    ? "bg-red-100 text-red-700 border border-red-300"
+                    : "bg-green-100 text-green-700 border border-green-300"
+                }`}
+              >
+                {authMessage.type === "error" ? "⚠️" : "✅"} {authMessage.text}
+              </div>
+            )}
+
             <div className="flex flex-col gap-4">
               <button
                 onClick={authMode === "login" ? handleLogin : handleRegister}
@@ -486,18 +550,19 @@ if (!isLoggedIn) {
               </button>
 
               <button
-                onClick={() =>
-                  setAuthMode(authMode === "login" ? "register" : "login")
-                }
+                onClick={() => {
+                  setAuthMode(authMode === "login" ? "register" : "login");
+                  setAuthMessage(null);
+                }}
                 className="w-full rounded-2xl border border-[#d7a86e] bg-white py-4 text-lg font-semibold text-[#5d4037] hover:bg-[#f5f5f5] transition duration-300"
               >
                 {authMode === "login" ? "New to BrewScape? Register" : "Already have an account? Login"}
               </button>
             </div>
 
-            {/* DEMO TEXT */}
+            {/* HINT TEXT */}
             <p className="text-center text-sm text-[#8d5524] mt-3">
-              Demo Login Only • No database connected
+              {authMode === "login" ? "Login with your username & password" : "Register to start using BrewScape AI"}
             </p>
           </div>
         </div>
@@ -511,47 +576,122 @@ if (!isLoggedIn) {
     <div className="min-h-screen bg-gradient-to-br from-[#2d1b12] via-[#3e2723] to-[#1c120d] flex justify-center items-center p-5">
 
       {/* MAIN CONTAINER */}
-      <div className="w-full max-w-5xl h-[92vh] bg-[#fff8f0] rounded-[35px] overflow-hidden shadow-2xl border border-[#8d5524]/40 flex flex-col">
+      <div className="w-full max-w-6xl h-[92vh] bg-[#fff8f0] rounded-[35px] overflow-hidden shadow-2xl border border-[#8d5524]/40 flex">
 
-        {/* HEADER */}
-        <div className="bg-gradient-to-r from-[#6f4e37] to-[#8d5524] p-6 flex items-center justify-between shadow-lg">
+        {/* SIDEBAR */}
+        {showSidebar && (
+          <div className="w-80 bg-[#f5f0e8] border-r border-[#d7a86e] flex flex-col">
+            <div className="p-6 border-b border-[#d7a86e]">
+              <h2 className="text-2xl font-bold text-[#5d4037]">Menu</h2>
+            </div>
 
-          <div>
-            <h1 className="text-3xl font-extrabold text-white">
-              ☕ BrewScape AI
-            </h1>
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* FAVORITES SECTION */}
+              <div>
+                <h3 className="text-lg font-semibold text-[#8d5524] mb-3">❤️ Favorites</h3>
+                {favorites.length === 0 ? (
+                  <p className="text-sm text-[#6d4c41]">No favorites yet</p>
+                ) : (
+                  <div className="space-y-2">
+                    {favorites.map((favorite) => (
+                      <div
+                        key={favorite.id}
+                        className="bg-white p-3 rounded-xl border border-[#e0b07a] shadow-sm"
+                      >
+                        <p className="font-semibold text-[#5d4037]">{favorite.name}</p>
+                        <p className="text-xs text-[#6d4c41] mt-1">{favorite.ambiance}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-            <p className="text-[#ffe0b2] text-sm mt-1">
-              Welcome, {session?.user?.email || "friend"}
-            </p>
-          </div>
+              {/* LATEST CONVERSATION SECTION */}
+              <div>
+                <h3 className="text-lg font-semibold text-[#8d5524] mb-3">💬 Latest Conversation</h3>
+                {messages.length === 0 ? (
+                  <p className="text-sm text-[#6d4c41]">No conversation yet</p>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {messages.slice(-5).map((msg, index) => (
+                      <div
+                        key={index}
+                        className={`p-3 rounded-xl text-sm ${
+                          msg.sender === "user"
+                            ? "bg-[#8d5524] text-white ml-8"
+                            : "bg-white text-[#4e342e] mr-8 border border-[#e0b07a]"
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
 
-          <div className="flex items-center gap-3">
-
-            {/* FAVORITES BUTTON */}
-            <button
-              onClick={() =>
-                setShowFavorites(!showFavorites)
-              }
-              className="bg-white/20 hover:bg-white/30 transition px-5 py-2 rounded-2xl text-white font-semibold"
-            >
-              ❤️ Favorites
-            </button>
-
-            {/* LOGOUT */}
-            <button
-              onClick={handleLogout}
-              className="bg-red-500 hover:bg-red-600 transition px-5 py-2 rounded-2xl text-white font-semibold"
-            >
-              Logout
-            </button>
-
-            {/* STATUS */}
-            <div className="bg-white/20 px-4 py-2 rounded-2xl text-white text-sm">
-              AI Online
+            <div className="p-4 border-t border-[#d7a86e]">
+              <button
+                onClick={() => setShowSidebar(false)}
+                className="w-full bg-[#8d5524] hover:bg-[#6f4e37] text-white py-2 rounded-xl font-semibold transition"
+              >
+                Close Menu
+              </button>
             </div>
           </div>
-        </div>
+        )}
+
+        {/* MAIN CONTENT */}
+        <div className="flex-1 flex flex-col">
+          {/* HEADER */}
+          <div className="bg-gradient-to-r from-[#6f4e37] to-[#8d5524] p-6 flex items-center justify-between shadow-lg">
+
+            <div>
+              <h1 className="text-3xl font-extrabold text-white">
+                ☕ BrewScape AI
+              </h1>
+
+              <p className="text-[#ffe0b2] text-sm mt-1">
+                Welcome, {session?.user?.user_metadata?.username || session?.user?.email || "friend"}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+
+              {/* SIDEBAR TOGGLE */}
+              <button
+                onClick={() =>
+                  setShowSidebar(!showSidebar)
+                }
+                className="bg-white/20 hover:bg-white/30 transition px-5 py-2 rounded-2xl text-white font-semibold"
+              >
+                ☰ Menu
+              </button>
+
+              {/* FAVORITES BUTTON */}
+              <button
+                onClick={() =>
+                  setShowFavorites(!showFavorites)
+                }
+                className="bg-white/20 hover:bg-white/30 transition px-5 py-2 rounded-2xl text-white font-semibold"
+              >
+                ❤️ Favorites
+              </button>
+
+              {/* LOGOUT */}
+              <button
+                onClick={handleLogout}
+                className="bg-red-500 hover:bg-red-600 transition px-5 py-2 rounded-2xl text-white font-semibold"
+              >
+                Logout
+              </button>
+
+              {/* STATUS */}
+              <div className="bg-white/20 px-4 py-2 rounded-2xl text-white text-sm">
+                AI Online
+              </div>
+            </div>
+          </div>
 
         {/* FAVORITES PAGE */}
         {showFavorites ? (
@@ -812,6 +952,7 @@ if (!isLoggedIn) {
             </div>
           </>
         )}
+        </div>
       </div>
     </div>
   );
