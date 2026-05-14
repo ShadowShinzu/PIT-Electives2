@@ -58,6 +58,7 @@ const defaultCoffeeShops: CoffeeShop[] = [
 function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authMode, setAuthMode] = useState<"signIn" | "signUp">("signIn");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
@@ -146,6 +147,12 @@ function App() {
   };
 
   const handleAuth = async () => {
+    if (authMode === "signUp" && !username) {
+      setErrorMessage("Username is required for sign-up.");
+      setStatusMessage("");
+      return;
+    }
+
     if (!email || !password) {
       setErrorMessage("Email and password are required.");
       setStatusMessage("");
@@ -172,11 +179,24 @@ function App() {
       if (result.error) {
         setErrorMessage(result.error.message);
       } else {
-        setStatusMessage(
-          authMode === "signUp"
-            ? "Check your email to confirm your account."
-            : "Signed in successfully."
-        );
+        if (authMode === "signUp" && result.data.user) {
+          // Create profile with username
+          const { error: profileError } = await supabase
+            .from("profiles")
+            .insert({
+              id: result.data.user.id,
+              username: username,
+              email: email,
+            });
+
+          if (profileError) {
+            setErrorMessage("Account created but failed to save profile: " + profileError.message);
+          } else {
+            setStatusMessage("Check your email to confirm your account.");
+          }
+        } else {
+          setStatusMessage("Signed in successfully.");
+        }
       }
     } finally {
       setLoading(false);
@@ -484,6 +504,19 @@ function App() {
               ) : (
                 <div className="mt-6 space-y-6">
                   <div className="grid gap-4">
+                    {authMode === "signUp" && (
+                      <label className="block text-sm font-semibold text-[#5d4037]">
+                        Username
+                        <input
+                          type="text"
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value)}
+                          className="mt-3 w-full rounded-2xl border border-[#d7a86e] bg-white px-4 py-3 outline-none focus:border-[#ffcc80] focus:ring-4 focus:ring-[#ffcc80]/50"
+                          placeholder="yourusername"
+                        />
+                      </label>
+                    )}
+
                     <label className="block text-sm font-semibold text-[#5d4037]">
                       Email
                       <input
